@@ -1,0 +1,9 @@
+from django.contrib import admin
+
+from apps.comments.models import Comment
+
+
+@admin.register(Comment)
+class CommentAdmin(admin.ModelAdmin):
+    list_display = ("id", "post", "author", "parent", "is_deleted", "created_at")
+    list_filter = ("is_deleted",)
