@@ -37,11 +37,14 @@ erDiagram
     USER ||--|| PRIVACY_SETTINGS : configures
     USER ||--o{ POST : authors
     POST ||--o{ POST_MEDIA : contains
+    POST ||--o| SHARED_POST : shared_as
+    USER ||--o{ SHARED_POST : shares
     POST ||--o{ COMMENT : receives
     COMMENT ||--o{ COMMENT : replies
     POST ||--o{ REACTION : receives
     USER ||--o{ FRIEND_REQUEST : sends
     USER ||--o{ FRIEND_REQUEST : receives
+    USER ||--o{ FRIENDSHIP : pairs
     USER ||--o{ FOLLOW : follows
     USER ||--o{ BLOCKED_USER : blocks
     USER ||--o{ NOTIFICATION : receives
@@ -49,6 +52,8 @@ erDiagram
     CONVERSATION ||--o{ MESSAGE : contains
     CONVERSATION ||--o{ CONVERSATION_PARTICIPANT : has
     USER ||--o{ CONVERSATION_PARTICIPANT : joins
+    USER ||--o{ CONTENT_REPORT : files
+    USER ||--o{ AUDIT_EVENT : records
 ```
 
 ## 4. Constraints and indexes
@@ -61,10 +66,10 @@ Recommended constraints:
 - Unique canonical friendship pair `(user_low_id, user_high_id)`.
 - Check that relationship endpoints are not the same user.
 - Unique `(conversation_id, user_id)` on ConversationParticipant.
-- Index post `(author_id, created_at)` and `(audience, created_at)` where useful.
-- Index comments `(post_id, created_at)`.
-- Index notifications `(recipient_id, read_at, created_at)`.
-- Index messages `(conversation_id, created_at)`.
+Implemented composite indexes:
+- `Post`: `posts_author_created_idx` `(author_id, created_at)`, `posts_audience_created_idx` `(audience, created_at)`
+- `Message`: `messaging_conv_created_idx` `(conversation_id, created_at)`
+- `Notification`: `notif_recip_read_created_idx` `(recipient_id, read_at, created_at)`
 
 Validate constraints against actual query patterns and PostgreSQL capabilities.
 

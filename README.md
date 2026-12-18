@@ -4,17 +4,15 @@ An original social networking application built with **Django 5.2**, **Django RE
 
 ## Technology stack
 
-- **Backend:** Python 3.12+, Django, Django REST Framework
-- **Frontend:** React, React Router, Axios
-- **Database:** PostgreSQL
-- **Authentication:** JWT (access and refresh tokens)
-- **Real time:** Django Channels and WebSockets
-- **Background work/cache:** Celery and Redis
-- **API documentation:** OpenAPI / Swagger
-- **Testing:** Django test framework or pytest, React Testing Library
-- **Deployment:** Docker, Nginx, Gunicorn, ASGI server
-
-Confirm supported versions and package compatibility before implementation.
+- **Backend:** Python 3.12+, Django 5.2, Django REST Framework 3.16
+- **Frontend:** React 18, React Router 6, Axios, Vite 5
+- **Database:** PostgreSQL 16 (`psycopg`)
+- **Authentication:** JWT access tokens + `HttpOnly` rotating refresh cookies
+- **Real time:** Django Channels 4, Daphne (ASGI), WebSockets with Redis Channel Layer (`channels-redis`, `InMemoryChannelLayer` fallback when `REDIS_URL` is unset)
+- **Media & Static:** Pillow, WhiteNoise
+- **API documentation:** OpenAPI 3 / Swagger UI (`drf-spectacular`)
+- **Testing:** `pytest`, `pytest-django`, `pytest-asyncio`, `coverage`, Vitest, React Testing Library
+- **Deployment:** Docker, Docker Compose, Nginx, Daphne
 
 ## Core capabilities
 
@@ -30,58 +28,70 @@ Confirm supported versions and package compatibility before implementation.
 
 ## Documentation
 
-| File | Purpose |
-|---|---|
-| `INSTALL.md` (root) | Local installation, database setup, and verification guide |
-| `PROJECT_REQUIREMENTS.md` | Product scope and functional requirements |
-| `ARCHITECTURE.md` | High-level and application architecture |
-| `SYSTEM_DESIGN.md` | Components, workflows and scalability |
-| `DATABASE_DESIGN.md` | Entities, relationships and constraints |
-| `API_DOCUMENTATION.md` | Planned REST API contract |
-| `DEVELOPMENT_ROADMAP.md` | Phases, milestones and acceptance criteria |
-| `DEVELOPMENT_GUIDE.md` | Coding conventions and workflow |
-| `TESTING_GUIDE.md` | Test strategy and commands |
-| `DEPLOYMENT_GUIDE.md` | Production deployment outline |
-| `SECURITY_GUIDELINES.md` | Security requirements and checklist |
-| `CONTRIBUTING.md` | Contribution workflow |
-| `CHANGELOG.md` | Project change history |
+- [Installation Guide](INSTALL.md)
+- [Project Requirements](docs/PROJECT_REQUIREMENTS.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [System Design](docs/SYSTEM_DESIGN.md)
+- [Database Design](docs/DATABASE_DESIGN.md)
+- [API Documentation](docs/API_DOCUMENTATION.md)
+- [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md)
+- [Development Guide](docs/DEVELOPMENT_GUIDE.md)
+- [Testing Guide](docs/TESTING_GUIDE.md)
+- [Deployment Guide](docs/DEPLOYMENT_GUIDE.md)
+- [Security Guidelines](docs/SECURITY_GUIDELINES.md)
+- [Contributing](docs/CONTRIBUTING.md)
+- [Changelog](docs/CHANGELOG.md)
 
-## Suggested repository structure
+## Repository structure
 
 ```text
-social-media-platform/
+social-media/
 ├── backend/
 │   ├── config/
+│   │   └── settings/
 │   ├── apps/
 │   │   ├── accounts/
-│   │   ├── profiles/
-│   │   ├── friendships/
-│   │   ├── posts/
 │   │   ├── comments/
-│   │   ├── reactions/
+│   │   ├── common/
 │   │   ├── feeds/
+│   │   ├── friendships/
 │   │   ├── messaging/
 │   │   ├── notifications/
-│   │   └── common/
+│   │   ├── posts/
+│   │   ├── profiles/
+│   │   ├── reactions/
+│   │   └── search/
 │   ├── manage.py
+│   ├── pytest.ini
 │   └── requirements.txt
 ├── frontend/
 │   ├── public/
-│   ├── src/
-│   │   ├── app/
-│   │   ├── components/
-│   │   ├── features/
-│   │   ├── layouts/
-│   │   ├── pages/
-│   │   ├── services/
-│   │   ├── hooks/
-│   │   └── styles/
-│   └── package.json
+│   └── src/
+│       ├── app/
+│       ├── components/
+│       ├── features/
+│       │   ├── auth/
+│       │   ├── comments/
+│       │   ├── feed/
+│       │   ├── friends/
+│       │   ├── messaging/
+│       │   ├── notifications/
+│       │   ├── posts/
+│       │   ├── profile/
+│       │   └── search/
+│       ├── hooks/
+│       ├── layouts/
+│       ├── services/
+│       └── styles/
 ├── docs/
 ├── infrastructure/
-├── .env.example
-├── .gitignore
-└── README.md
+│   ├── backend.Dockerfile
+│   ├── frontend.Dockerfile
+│   └── nginx.conf
+├── docker-compose.yml
+├── INSTALL.md
+├── README.md
+└── .gitignore
 ```
 
 ## Project status & verified checks
@@ -89,9 +99,11 @@ social-media-platform/
 Core backend (`backend/apps/`), PostgreSQL 16 schema, Channels WebSocket messaging (`/ws/conversations/{id}/`), OpenAPI 3 docs (`/api/docs/`), Docker/Nginx configuration (`infrastructure/`), and React frontend (`frontend/`) are implemented and verified:
 
 - **Backend checks (`PostgreSQL 16`):** `manage.py check`, `makemigrations --check --dry-run`, `spectacular --validate --fail-on-warn` (0 warnings)
-- **Backend suite (`pytest`):** **7 passed** (auth & refresh cookie rotation, profile privacy/uploads, canonical friendships & blocking, post visibility/sharing/reactions/1-level comments/feed/search, moderation audit events, and async Channels WebSocket auth & broadcast), **86% coverage**
-- **Frontend suite (`frontend/`):** `npm run lint` (0 errors), `npm test` (**4 passed** Vitest tests), `npm run build` (clean production bundle)
-- **Seed command:** `python backend/manage.py seed_demo` creates synthetic accounts (`alice@pulsecircle.local` / `DemoPass123!`, `bob@pulsecircle.local` / `DemoPass123!`, `claire@pulsecircle.local` / `ModPass123!`)
+- **Backend suite (`pytest`):** `10 passed`, `91%` coverage
+- **Frontend suite (`frontend/`):** `npm run lint` (0 errors), `npm test` (`7 passed` Vitest tests), `npm run build` (clean production bundle)
+- **Seed command:** `python backend/manage.py seed_demo` populates 6 demo accounts:
+  - Standard users (`DemoPass123!`): `alice@pulsecircle.local`, `bob@pulsecircle.local`, `david@pulsecircle.local`, `emma@pulsecircle.local`, `frank@pulsecircle.local`
+  - Superuser / moderator (`ModPass123!`): `claire@pulsecircle.local`
 
 ## License
 

@@ -21,6 +21,11 @@ services:
     restart: unless-stopped
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   backend:
     build:
@@ -30,12 +35,45 @@ services:
     env_file:
       - .env
     environment:
+      DJANGO_SETTINGS_MODULE: ${DOCKER_DJANGO_SETTINGS_MODULE:-config.settings.prod}
       DB_HOST: db
+      REDIS_URL: redis://redis:6379/0
+      SECURE_SSL_REDIRECT: ${SECURE_SSL_REDIRECT:-False}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-False}
+      CSRF_COOKIE_SECURE: ${CSRF_COOKIE_SECURE:-False}
+      JWT_REFRESH_COOKIE_SECURE: ${JWT_REFRESH_COOKIE_SECURE:-False}
+    volumes:
+      - media_data:/app/backend/media
+      - static_data:/app/backend/staticfiles
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/')\""]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  nginx:
+    build:
+      context: .
+      dockerfile: infrastructure/frontend.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${NGINX_PORT:-8080}:80"
+    volumes:
+      - media_data:/app/backend/media:ro
+      - static_data:/app/backend/staticfiles:ro
+    depends_on:
+      backend:
+        condition: service_healthy
 
 volumes:
   postgres_data:
+  media_data:
+  static_data:

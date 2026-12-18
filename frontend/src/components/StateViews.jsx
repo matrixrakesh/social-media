@@ -18,11 +18,20 @@ export function EmptyState({ title, description, action = null }) {
   );
 }
 
-export function ErrorBanner({ error }) {
+export function ErrorBanner({ error, onRetry = null }) {
   if (!error) return null;
   return (
-    <div className="alert alert-error" role="alert">
-      {extractErrorMessage(error)}
+    <div
+      className="alert alert-error"
+      role="alert"
+      style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}
+    >
+      <span>{extractErrorMessage(error)}</span>
+      {onRetry && (
+        <button type="button" className="btn btn-secondary" onClick={onRetry}>
+          Retry
+        </button>
+      )}
     </div>
   );
 }

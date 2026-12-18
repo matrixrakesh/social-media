@@ -78,3 +78,62 @@ def test_posts_audience_share_reactions_comments_feed_and_search():
     assert search_stranger == []
     block_user(blocker=alice, target_user_id=bob.id)
     assert bob_client.get(reverse("search-users"), {"q": "alice"}).json()["results"] == []
+
+
+@pytest.mark.django_db
+def test_posts_ownership_media_validation_and_constant_feed_queries(tmp_path, settings):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    settings.MEDIA_ROOT = tmp_path
+    alice = User.objects.create_user(email="feed_a@example.com", username="feed_a", password="StrongPassword123!")
+    bob = User.objects.create_user(email="feed_b@example.com", username="feed_b", password="StrongPassword123!")
+    low, high = canonical_pair(alice.id, bob.id)
+    Friendship.objects.create(user_low_id=low, user_high_id=high)
+
+    alice_client = APIClient()
+    alice_client.force_authenticate(user=alice)
+    bob_client = APIClient()
+    bob_client.force_authenticate(user=bob)
+
+    # Reject invalid media file upload cleanly
+    bad_media = SimpleUploadedFile("bad.exe", b"MZ...", content_type="application/octet-stream")
+    assert (
+        alice_client.post(
+            reverse("post-list-create"),
+            {"body": "Bad upload", "audience": "public", "media": [bad_media]},
+            format="multipart",
+        ).status_code
+        == 400
+    )
+
+    p = alice_client.post(reverse("post-list-create"), {"body": "Initial post", "audience": "public"}, format="json").json()
+    # Non-author cannot edit or delete post, or delete other's comment
+    assert bob_client.patch(reverse("post-detail", kwargs={"pk": p["id"]}), {"body": "Hijack"}, format="json").status_code == 403
+    assert bob_client.delete(reverse("post-detail", kwargs={"pk": p["id"]})).status_code == 403
+
+    c = bob_client.post(reverse("post-comment-list", kwargs={"post_id": p["id"]}), {"body": "Bob comment"}, format="json").json()
+    stranger = User.objects.create_user(email="feed_c@example.com", username="feed_c", password="StrongPassword123!")
+    stranger_client = APIClient()
+    stranger_client.force_authenticate(user=stranger)
+    assert stranger_client.delete(reverse("comment-detail", kwargs={"pk": c["id"]})).status_code == 403
+
+    # Author edits and deletes post cleanly
+    assert alice_client.patch(reverse("post-detail", kwargs={"pk": p["id"]}), {"body": "Updated post"}, format="json").status_code == 200
+    assert alice_client.delete(reverse("post-detail", kwargs={"pk": p["id"]})).status_code == 204
+
+    # Verify news feed uses O(1) query count without N+1 explosion across multiple posts
+    for i in range(3):
+        alice_client.post(reverse("post-list-create"), {"body": f"Batch A {i}", "audience": "friends"}, format="json")
+    with CaptureQueriesContext(connection) as q_small:
+        assert bob_client.get(reverse("news-feed")).status_code == 200
+
+    for i in range(8):
+        alice_client.post(reverse("post-list-create"), {"body": f"Batch B {i}", "audience": "friends"}, format="json")
+    with CaptureQueriesContext(connection) as q_large:
+        feed_res = bob_client.get(reverse("news-feed"))
+        assert feed_res.status_code == 200
+        assert len(feed_res.json()["results"]) == 11
+
+    assert len(q_large) == len(q_small)

@@ -2,16 +2,12 @@
 
 ## 1. Deployment topology
 
-Recommended initial production topology:
-- React static build served through Nginx or a static hosting/CDN service.
-- Django application served by Gunicorn for WSGI-only deployments, or a supported ASGI server for Channels.
-- PostgreSQL managed service or secured database host.
-- Redis managed service or secured private instance.
-- Celery worker process for background jobs.
-- Object storage for uploaded media.
-- TLS for all public traffic.
-
-If WebSockets are enabled, configure the reverse proxy and application server for ASGI/WebSocket traffic.
+Implemented container & production topology (`docker-compose.yml` + `infrastructure/`):
+- **Nginx (`nginx`)**: Multi-stage React build ([frontend.Dockerfile](file:///var/www/html/social-media/infrastructure/frontend.Dockerfile)) served with [nginx.conf](file:///var/www/html/social-media/infrastructure/nginx.conf), proxying `/api/`, `/admin/`, and `/ws/` to Daphne and serving `/static/` and `/media/`.
+- **Django / Channels (`backend`)**: Served via Daphne ASGI (`config.asgi:application`) in [backend.Dockerfile](file:///var/www/html/social-media/infrastructure/backend.Dockerfile), running `manage.py migrate` on startup with `/api/v1/health/` healthcheck.
+- **PostgreSQL 16 (`db`)**: Persistent `postgres_data` volume.
+- **Redis 7 (`redis`)**: Connected via `REDIS_URL=redis://redis:6379/0` for `RedisChannelLayer` and cache.
+- **TLS & Email**: Terminate TLS cleanly at your ingress/load balancer or Nginx SSL server block (`SECURE_SSL_REDIRECT=True`, `JWT_REFRESH_COOKIE_SECURE=True`, SMTP env vars in `.env`).
 
 ## 2. Production configuration
 
@@ -27,14 +23,13 @@ If WebSockets are enabled, configure the reverse proxy and application server fo
 
 ## 3. Containerization
 
-Use separate services for:
-- frontend/web proxy
-- Django API / ASGI
-- Celery worker
-- PostgreSQL (development only or managed in production)
-- Redis (development only or managed in production)
+`docker-compose.yml` runs four coordinated services:
+- `db` (`postgres:16` with `pg_isready` healthcheck and `postgres_data` volume)
+- `redis` (`redis:7-alpine` with `redis-cli ping` healthcheck)
+- `backend` (`infrastructure/backend.Dockerfile`, Daphne ASGI, `config.settings.prod`, `media_data` & `static_data` volumes)
+- `nginx` (`infrastructure/frontend.Dockerfile`, compiled React SPA + reverse proxy on `${NGINX_PORT:-8080}:80`)
 
-Pin image versions and dependencies. Use non-root container users where practical. Do not bake secrets into images.
+Pin image versions and dependencies, keep secrets in `.env`, and set `SECURE_SSL_REDIRECT=True` / cookie `Secure` flags behind HTTPS in production.
 
 ## 4. Release procedure
 

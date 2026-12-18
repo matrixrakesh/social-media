@@ -1,7 +1,12 @@
+import logging
+import secrets
+from urllib.parse import quote
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core import signing
+from django.core.cache import cache
 from django.core.mail import send_mail
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -23,10 +28,38 @@ from apps.accounts.serializers import (
     TokenResponseSerializer,
     UserSummarySerializer,
     VerifyEmailSerializer,
+    WebSocketTicketSerializer,
 )
 from apps.common.throttling import AuthRateThrottle
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
+
+
+def _send_transactional_email(subject: str, message: str, recipient: str) -> bool:
+    try:
+        send_mail(
+            subject=subject,
+            message=message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[recipient],
+            fail_silently=False,
+        )
+        return True
+    except Exception:
+        logger.exception("Failed to send transactional email '%s' to %s", subject, recipient)
+        return False
+
+
+def _send_verification_email(user) -> bool:
+    verify_token = signing.dumps({"uid": user.pk, "email": user.email}, salt="email-verify")
+    base_url = settings.FRONTEND_BASE_URL.rstrip("/")
+    verify_url = f"{base_url}/verify-email?token={quote(verify_token)}"
+    return _send_transactional_email(
+        subject="Verify your PulseCircle email",
+        message=f"Verify your email by opening: {verify_url}\n\nVerification token: {verify_token}",
+        recipient=user.email,
+    )
 
 
 def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
@@ -68,15 +101,7 @@ class RegisterView(APIView):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-
-        verify_token = signing.dumps({"uid": user.pk, "email": user.email}, salt="email-verify")
-        send_mail(
-            subject="Verify your PulseCircle email",
-            message=f"Verification token: {verify_token}",
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[user.email],
-            fail_silently=True,
-        )
+        _send_verification_email(user)
         return Response(UserSummarySerializer(user).data, status=status.HTTP_201_CREATED)
 
 
@@ -165,6 +190,36 @@ class VerifyEmailView(APIView):
         return Response({"detail": "Email verified successfully."}, status=status.HTTP_200_OK)
 
 
+class ResendVerificationView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [AuthRateThrottle]
+
+    @extend_schema(request=PasswordResetRequestSerializer, responses={200: {"type": "object", "properties": {"detail": {"type": "string"}}}})
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].strip().lower()
+        user = User.objects.filter(email=email, is_active=True, is_email_verified=False).first()
+        if user:
+            _send_verification_email(user)
+        return Response(
+            {"detail": "If an unverified active account exists for that email, a verification link has been sent."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class WebSocketTicketView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(request=None, responses={200: WebSocketTicketSerializer})
+    def post(self, request):
+        ticket = secrets.token_urlsafe(32)
+        ttl_seconds = 30
+        cache.set(f"ws_ticket:{ticket}", request.user.pk, timeout=ttl_seconds)
+        return Response({"ticket": ticket, "expires_in": ttl_seconds}, status=status.HTTP_200_OK)
+
+
 class PasswordResetRequestView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -178,12 +233,12 @@ class PasswordResetRequestView(APIView):
         user = User.objects.filter(email=email, is_active=True).first()
         if user:
             token = default_token_generator.make_token(user)
-            send_mail(
+            base_url = settings.FRONTEND_BASE_URL.rstrip("/")
+            reset_url = f"{base_url}/reset-password?uid={user.pk}&token={quote(token)}"
+            _send_transactional_email(
                 subject="Reset your PulseCircle password",
-                message=f"Reset credentials uid={user.pk} token={token}",
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[user.email],
-                fail_silently=True,
+                message=f"Reset your password here: {reset_url}\n\nReset credentials uid={user.pk} token={token}",
+                recipient=user.email,
             )
         return Response(
             {"detail": "If an active account exists for that email, a reset link has been sent."},

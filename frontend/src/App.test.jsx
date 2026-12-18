@@ -302,4 +302,82 @@ describe("PulseCircle Social Media Frontend", () => {
       "/media/covers/2026/12/cover_alice.png"
     );
   });
+
+  it("handles verify-email and forgot-password flows cleanly", async () => {
+    const postSpy = vi.spyOn(apiClient, "post").mockImplementation(async (url) => {
+      if (url.includes("/auth/token/refresh/")) {
+        const err = new Error("Unauthorized");
+        err.response = { status: 401 };
+        throw err;
+      }
+      if (url.includes("/auth/verify-email/")) {
+        return { data: { detail: "Email verified successfully." } };
+      }
+      if (url.includes("/auth/password-reset/confirm/")) {
+        return { data: { detail: "Password has been reset." } };
+      }
+      if (url.includes("/auth/password-reset/")) {
+        return { data: { detail: "If an active account exists for that email, a reset link has been sent." } };
+      }
+      return { data: {} };
+    });
+
+    const firstRender = renderApp(["/verify-email?token=sample-token"]);
+    expect(await screen.findByText("Email verified successfully.")).toBeInTheDocument();
+    expect(postSpy).toHaveBeenCalledWith(
+      "/auth/verify-email/",
+      { token: "sample-token" },
+      { skipAuth: true }
+    );
+    firstRender.unmount();
+
+    renderApp(["/forgot-password"]);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Account Email"), "alice@pulsecircle.local");
+    await user.click(screen.getByRole("button", { name: "Send Reset Link" }));
+    expect(
+      await screen.findByText("If an active account exists for that email, a reset link has been sent.")
+    ).toBeInTheDocument();
+  });
+
+  it("displays API failure alert when feed fails and shows WS status in messages", async () => {
+    vi.spyOn(apiClient, "post").mockImplementation(async (url) => {
+      if (url.includes("/auth/token/refresh/")) {
+        return { data: { access: "jwt-acc-1" } };
+      }
+      if (url.includes("/auth/ws-ticket/")) {
+        return { data: { ticket: "ws-ticket-1", expires_in: 30 } };
+      }
+      return { data: {} };
+    });
+    vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+      if (url.includes("/auth/me/")) {
+        return { data: { id: 1, username: "alice", display_name: "Alice Rivera" } };
+      }
+      if (url.includes("/feed/")) {
+        const err = new Error("Feed error");
+        err.response = { status: 500, data: { detail: "Feed temporarily unavailable." } };
+        throw err;
+      }
+      if (url.includes("/conversations/10/messages/")) {
+        return { data: { results: [{ id: 1, sender: { id: 2, username: "bob" }, body: "Hey!" }] } };
+      }
+      if (url.includes("/conversations/")) {
+        return {
+          data: {
+            results: [{ id: 10, participants: [{ id: 1, username: "alice" }, { id: 2, username: "bob" }] }],
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const feedView = renderApp(["/"]);
+    expect(await screen.findByText("Feed temporarily unavailable.")).toBeInTheDocument();
+    feedView.unmount();
+
+    renderApp(["/messages"]);
+    expect(await screen.findByText("Hey!")).toBeInTheDocument();
+    expect(await screen.findByLabelText("WebSocket status")).toBeInTheDocument();
+  });
 });

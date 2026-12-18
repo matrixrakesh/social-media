@@ -62,6 +62,9 @@ export function LoginPage() {
         </button>
       </form>
       <p style={{ marginBottom: 0, marginTop: "1rem", color: "var(--muted)" }}>
+        <Link to="/forgot-password">Forgot password?</Link> · <Link to="/verify-email">Verify email</Link>
+      </p>
+      <p style={{ marginBottom: 0, marginTop: "0.55rem", color: "var(--muted)" }}>
         New to PulseCircle? <Link to="/register">Create an account</Link>
       </p>
     </div>

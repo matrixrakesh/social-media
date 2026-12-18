@@ -24,7 +24,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             return
 
         await self.channel_layer.group_add(self.group_name, self.channel_name)
-        await self.accept()
+        await self.accept(subprotocol=self.scope.get("ws_subprotocol"))
 
     async def disconnect(self, close_code):
         if hasattr(self, "group_name"):

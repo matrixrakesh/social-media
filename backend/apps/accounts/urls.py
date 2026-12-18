@@ -9,8 +9,10 @@ from apps.accounts.views import (
     PasswordResetConfirmView,
     PasswordResetRequestView,
     RegisterView,
+    ResendVerificationView,
     TokenRefreshCookieView,
     VerifyEmailView,
+    WebSocketTicketView,
 )
 
 urlpatterns = [
@@ -20,6 +22,8 @@ urlpatterns = [
     path("token/refresh/", TokenRefreshCookieView.as_view(), name="auth-token-refresh"),
     path("me/", MeView.as_view(), name="auth-me"),
     path("verify-email/", VerifyEmailView.as_view(), name="auth-verify-email"),
+    path("resend-verification/", ResendVerificationView.as_view(), name="auth-resend-verification"),
+    path("ws-ticket/", WebSocketTicketView.as_view(), name="auth-ws-ticket"),
     path("password-reset/", PasswordResetRequestView.as_view(), name="auth-password-reset"),
     path("password-reset/confirm/", PasswordResetConfirmView.as_view(), name="auth-password-reset-confirm"),
     path("change-password/", ChangePasswordView.as_view(), name="auth-change-password"),

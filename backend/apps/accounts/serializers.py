@@ -1,8 +1,10 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core import signing
 from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 User = get_user_model()
@@ -80,8 +82,15 @@ class EmailTokenObtainSerializer(TokenObtainPairSerializer):
     def validate(self, attrs):
         attrs[self.username_field] = attrs[self.username_field].strip().lower()
         data = super().validate(attrs)
+        if getattr(settings, "REQUIRE_EMAIL_VERIFICATION", False) and not self.user.is_email_verified:
+            raise AuthenticationFailed("Please verify your email address before signing in.")
         data["user"] = UserSummarySerializer(self.user).data
         return data
+
+
+class WebSocketTicketSerializer(serializers.Serializer):
+    ticket = serializers.CharField()
+    expires_in = serializers.IntegerField()
 
 
 class TokenResponseSerializer(serializers.Serializer):

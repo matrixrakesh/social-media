@@ -10,23 +10,21 @@ This approach keeps development and deployment manageable while preserving clear
 
 ```mermaid
 flowchart TD
-    U[Browser / Mobile Browser] --> R[React Frontend]
-    R -->|HTTPS REST| API[Django REST Framework]
-    R <-->|WSS| WS[Django Channels]
-    API --> AUTH[Accounts and Permissions]
-    API --> DOMAIN[Profiles / Connections / Posts / Feed]
-    API --> SOCIAL[Comments / Reactions / Search]
-    WS --> MSG[Messaging and Notifications]
-    AUTH --> DB[(PostgreSQL)]
+    U[Browser / Mobile Browser] --> NX[Nginx Reverse Proxy & Static Assets]
+    NX --> R[React 18 SPA]
+    NX -->|HTTPS REST /api/v1/| API[Django REST Framework on Daphne ASGI]
+    NX <-->|WSS /ws/| WS[Django Channels Consumers]
+    API --> AUTH[Accounts & JWT Auth]
+    API --> DOMAIN[Profiles / Friendships / Posts / Feed]
+    API --> SOCIAL[Comments / Reactions / Search / Moderation]
+    WS --> MSG[Messaging Consumers]
+    AUTH --> DB[(PostgreSQL 16)]
     DOMAIN --> DB
     SOCIAL --> DB
     MSG --> DB
-    API --> CACHE[(Redis)]
-    WS --> CACHE
-    API --> TASKS[Celery Workers]
-    TASKS --> CACHE
-    TASKS --> MEDIA[Object / Media Storage]
-    API --> MEDIA
+    API --> CACHE[(Redis Cache & WS Tickets)]
+    WS --> CHANNEL[(Redis Channel Layer)]
+    API --> MEDIA[Media Volume / Object Storage]
 ```
 
 ## 3. Backend domain boundaries
@@ -72,12 +70,11 @@ Shared UI belongs in `components`; application shells belong in `layouts`; API c
 
 ## 6. Data and infrastructure
 
-- PostgreSQL: durable relational data.
-- Redis: cache, Channels layer and Celery broker/result backend as configured.
-- Celery: email, media processing and other non-request-critical tasks.
-- Object storage: production media files; do not rely on a container's local filesystem for durable uploads.
-- Nginx: TLS termination and reverse proxy.
-- ASGI server: serve Django Channels; select and document a supported server.
+- **PostgreSQL 16**: Durable relational storage across all domain apps.
+- **Redis 7**: Django cache backend (short-lived WebSocket tickets) and `channels_redis` Channel Layer when `REDIS_URL` is configured (falling back to `LocMemCache` and `InMemoryChannelLayer` in local/test mode).
+- **Nginx**: Serves compiled React assets and `/media/` / `/static/` volumes, and proxies `/api/`, `/admin/`, and WebSocket `/ws/` upgrades to Daphne.
+- **Daphne (ASGI)**: Serves both Django REST endpoints and Django Channels WebSockets (`config.asgi:application`).
+- **Media Storage**: Persistent Docker volume (`media_data`) locally/in Compose; swap to S3-compatible object storage in multi-node production.
 
 ## 7. Key design principles
 

@@ -92,3 +92,107 @@ def test_production_settings_validation():
     with pytest.raises(ImproperlyConfigured):
         validate_production_settings("unique-prod-secret-key-xyz-999", {**valid_db, "PASSWORD": ""})
     validate_production_settings("unique-prod-secret-key-xyz-999", valid_db)
+
+
+@pytest.mark.django_db
+def test_duplicate_registration_verification_policy_password_reset_and_mail_logging(settings, monkeypatch):
+    client = APIClient()
+    settings.REQUIRE_EMAIL_VERIFICATION = True
+
+    reg_res = client.post(
+        reverse("auth-register"),
+        {
+            "email": "bob@example.com",
+            "username": "bob_dev",
+            "password": "StrongPassword123!",
+            "display_name": "Bob Dev",
+        },
+        format="json",
+    )
+    assert reg_res.status_code == 201
+    assert "/verify-email?token=" in mail.outbox[-1].body
+
+    # Duplicate email and username rejected cleanly
+    assert (
+        client.post(
+            reverse("auth-register"),
+            {"email": "BOB@example.com", "username": "other_user", "password": "StrongPassword123!"},
+            format="json",
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            reverse("auth-register"),
+            {"email": "bob2@example.com", "username": "Bob_Dev", "password": "StrongPassword123!"},
+            format="json",
+        ).status_code
+        == 400
+    )
+
+    # Unverified login blocked when REQUIRE_EMAIL_VERIFICATION=True
+    unverified_login = client.post(
+        reverse("auth-login"),
+        {"email": "bob@example.com", "password": "StrongPassword123!"},
+        format="json",
+    )
+    assert unverified_login.status_code == 401
+
+    # Resend verification sends a new verification email and verifies cleanly
+    mail.outbox.clear()
+    resend_res = client.post(reverse("auth-resend-verification"), {"email": "bob@example.com"}, format="json")
+    assert resend_res.status_code == 200
+    assert len(mail.outbox) == 1
+
+    user = User.objects.get(email="bob@example.com")
+    verify_token = dumps({"uid": user.pk, "email": user.email}, salt="email-verify")
+    assert client.post(reverse("auth-verify-email"), {"token": verify_token}, format="json").status_code == 200
+    assert client.post(reverse("auth-verify-email"), {"token": "invalid-token"}, format="json").status_code == 400
+
+    # Password reset request builds reset link and rejects invalid confirm tokens
+    mail.outbox.clear()
+    reset_req = client.post(reverse("auth-password-reset"), {"email": "bob@example.com"}, format="json")
+    assert reset_req.status_code == 200
+    assert len(mail.outbox) == 1
+    assert f"/reset-password?uid={user.pk}&token=" in mail.outbox[0].body
+
+    assert (
+        client.post(
+            reverse("auth-password-reset-confirm"),
+            {"uid": user.pk, "token": "bad-token", "new_password": "NewStrongPassword123!"},
+            format="json",
+        ).status_code
+        == 400
+    )
+
+    from django.contrib.auth.tokens import default_token_generator
+
+    reset_token = default_token_generator.make_token(user)
+    assert (
+        client.post(
+            reverse("auth-password-reset-confirm"),
+            {"uid": user.pk, "token": reset_token, "new_password": "NewStrongPassword123!"},
+            format="json",
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            reverse("auth-login"),
+            {"email": "bob@example.com", "password": "NewStrongPassword123!"},
+            format="json",
+        ).status_code
+        == 200
+    )
+
+    # Email send exception is logged without crashing registration
+    def broken_send_mail(*args, **kwargs):
+        raise RuntimeError("SMTP unavailable")
+
+    monkeypatch.setattr("apps.accounts.views.send_mail", broken_send_mail)
+    res_with_mail_err = client.post(
+        reverse("auth-register"),
+        {"email": "carol@example.com", "username": "carol_dev", "password": "StrongPassword123!"},
+        format="json",
+    )
+    assert res_with_mail_err.status_code == 201

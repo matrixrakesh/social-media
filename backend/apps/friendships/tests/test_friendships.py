@@ -54,3 +54,15 @@ def test_friend_request_lifecycle_constraints_and_blocking():
     assert alice_client.post(reverse("user-block", kwargs={"user_id": bob.id})).status_code == 200
     assert are_friends(alice.id, bob.id) is False
     assert bob_client.post(reverse("friend-request-list"), {"receiver_id": alice.id}, format="json").status_code == 403
+
+    # Unblock restores ability to send/cancel/reject friend requests
+    assert alice_client.delete(reverse("user-block", kwargs={"user_id": bob.id})).status_code == 204
+    fr2 = bob_client.post(reverse("friend-request-list"), {"receiver_id": alice.id}, format="json")
+    assert fr2.status_code == 201
+    # Duplicate request denied cleanly with 409
+    assert bob_client.post(reverse("friend-request-list"), {"receiver_id": alice.id}, format="json").status_code == 409
+    # Sender cancels, then sends again and receiver rejects
+    assert bob_client.post(reverse("friend-request-cancel", kwargs={"pk": fr2.json()["id"]})).status_code == 200
+    fr3 = bob_client.post(reverse("friend-request-list"), {"receiver_id": alice.id}, format="json")
+    assert fr3.status_code == 201
+    assert alice_client.post(reverse("friend-request-reject", kwargs={"pk": fr3.json()["id"]})).status_code == 200

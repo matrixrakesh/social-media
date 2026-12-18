@@ -2,13 +2,13 @@
 
 ## 1. Conventions
 
-- Base path: `/api/v1/`
-- Format: JSON unless uploading files.
-- Authentication: JWT access credential.
-- Use consistent status codes and error envelopes.
-- Paginate list responses.
-- Enforce object-level authorization on every detail endpoint.
-- Publish generated OpenAPI documentation from the implementation.
+- Base path: `/api/v1/` (index view at `GET /api/v1/`)
+- Interactive schema docs: `/api/docs/` (Swagger UI) and `/api/schema/` (OpenAPI 3 YAML/JSON)
+- Health probe: `GET /api/v1/health/`
+- Format: JSON (`multipart/form-data` for profile/post media uploads).
+- Authentication: Bearer JWT access tokens + `HttpOnly` rotating refresh cookie (`refresh_token` scoped to `/api/v1/auth/`).
+- Pagination: `FeedCursorPagination` on `/feed/`, `StandardPagePagination` on collection endpoints.
+- Authorization: Server-side object-level checks on profiles, posts, comments, conversations, and notifications.
 
 Example error:
 
@@ -19,19 +19,24 @@ Example error:
 }
 ```
 
-## 2. Planned endpoints
+## 2. Implemented endpoints
 
-### Authentication
+### Authentication & WebSocket Ticket
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| POST | `/auth/register/` | Register account |
-| POST | `/auth/login/` | Authenticate |
-| POST | `/auth/logout/` | Logout/revoke refresh credential |
-| POST | `/auth/token/refresh/` | Refresh access credential |
-| POST | `/auth/verify-email/` | Verify email |
-| POST | `/auth/password-reset/` | Request reset |
-| POST | `/auth/password-reset/confirm/` | Complete reset |
+| POST | `/auth/register/` | Register account & send verification link |
+| POST | `/auth/login/` | Authenticate (returns access token & sets `HttpOnly` refresh cookie) |
+| POST | `/auth/logout/` | Logout & revoke refresh cookie |
+| POST | `/auth/token/refresh/` | Rotate refresh cookie & issue new access token |
+| GET | `/auth/me/` | Current authenticated user summary |
+| POST | `/auth/verify-email/` | Verify email with signed token |
+| POST | `/auth/resend-verification/` | Re-send verification link if unverified |
+| POST | `/auth/ws-ticket/` | Issue single-use 30s WebSocket handshake ticket |
+| POST | `/auth/password-reset/` | Request password reset link |
+| POST | `/auth/password-reset/confirm/` | Complete password reset |
+| POST | `/auth/change-password/` | Change password while signed in |
+| POST | `/auth/deactivate/` | Soft-deactivate current user |
 
 ### Profiles
 
@@ -46,8 +51,9 @@ Example error:
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/friends/` | List friends |
-| GET | `/friend-requests/` | List received/sent requests |
+| GET | `/friends/` | List accepted friends |
+| GET | `/friends/suggestions/` | Suggested users (excluding self, friends, blocks, and pending requests) |
+| GET | `/friend-requests/` | List received or sent (`?direction=received|sent`) requests |
 | POST | `/friend-requests/` | Send request |
 | POST | `/friend-requests/{id}/accept/` | Accept request |
 | POST | `/friend-requests/{id}/reject/` | Reject request |
@@ -55,6 +61,7 @@ Example error:
 | DELETE | `/friends/{user_id}/` | Remove friend |
 | POST | `/users/{user_id}/follow/` | Follow user |
 | DELETE | `/users/{user_id}/follow/` | Unfollow user |
+| GET | `/blocks/` | List blocked users |
 | POST | `/users/{user_id}/block/` | Block user |
 | DELETE | `/users/{user_id}/block/` | Unblock user |
 
@@ -116,9 +123,13 @@ Example response:
 
 ## 4. WebSocket events
 
-Suggested authenticated route:
+Authenticated ASGI route:
 
 `/ws/conversations/{conversation_id}/`
+
+Handshake authentication:
+- Browser clients exchange an access token via `POST /api/v1/auth/ws-ticket/` for a 30-second single-use ticket and connect using `Sec-WebSocket-Protocol: pulsecircle.v1, ticket.<ticket>` (validated against `AllowedHostsOriginValidator`).
+- Non-browser ASGI clients may send `Authorization: Bearer <access_token>`. Raw `?token=` query parameters are rejected.
 
 Client event:
 
@@ -158,4 +169,4 @@ The server must authenticate the connection and verify conversation membership. 
 - `409`: state conflict
 - `429`: rate limit exceeded
 
-These are planned contracts. Final schemas, fields and response examples must be generated from implemented serializers and tested endpoints.
+All endpoints are documented live via `drf-spectacular` at `/api/docs/` and validated in CI (`manage.py spectacular --validate --fail-on-warn`).

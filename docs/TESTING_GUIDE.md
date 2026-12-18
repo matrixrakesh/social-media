@@ -6,57 +6,36 @@ Verify functional correctness, permissions, privacy, reliability and usability. 
 
 ## 2. Backend testing
 
-Use Django's test framework or pytest with pytest-django.
-
-Recommended coverage:
-- Model constraints and relationships.
-- Serializer validation.
-- Authentication and token lifecycle.
-- Object-level permissions.
-- Post audience visibility.
-- Friend request state transitions.
-- Blocking behavior.
-- Reaction uniqueness.
-- Comment ownership and reply depth.
-- Message conversation membership.
-- Notification privacy.
-- Search visibility.
-- File upload validation.
-
-Example:
+Run Django system checks, OpenAPI schema validation, and `pytest` with coverage:
 
 ```bash
+.venv/bin/python backend/manage.py check
+.venv/bin/python backend/manage.py makemigrations --check --dry-run
+.venv/bin/python backend/manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yaml
 cd backend
-python manage.py test
+../.venv/bin/coverage run -m pytest
+../.venv/bin/coverage report --fail-under=80
 ```
 
-If pytest is configured:
-
-```bash
-pytest
-```
+Verified suite (`10 passed`, `91%` total coverage) includes:
+- Accounts lifecycle, duplicate normalization, `REQUIRE_EMAIL_VERIFICATION`, password reset links & failure logging
+- Profile privacy enforcement, upload validation, and dummy avatar/cover generation
+- Canonical friendships, pending request suggestion exclusions, duplicate/cancel/reject/unblock flows
+- Post audience visibility, ownership checks, 1-level comment depth, reaction uniqueness, sharing, search filtering, and `CaptureQueriesContext` O(1) feed query checks
+- Notification privacy/ownership, message pagination, moderation `AuditEvent`, origin validation, single-use WebSocket ticket authentication, and blocked-user WebSocket denial (`4403`)
 
 ## 3. Frontend testing
 
-Use React Testing Library and the test runner selected by the project.
-
-Test:
-- Form validation and error display.
-- Login and registration flows.
-- Protected route behavior.
-- Feed loading, empty and error states.
-- Post creation and editing.
-- Reaction and comment interactions.
-- Accessible labels and keyboard interactions.
-- API failure handling.
-
-Example commands depend on the configured scripts:
+Run ESLint, Vitest (`jsdom` + React Testing Library), and the Vite production bundle:
 
 ```bash
 cd frontend
+npm run lint
 npm test
 npm run build
 ```
+
+Verified frontend suite (`7 passed` in `src/App.test.jsx`) covers login/auth guard redirect, post/reaction/comment flow, friend request accept/send flow, user/post search, avatar & cover rendering, verify-email & forgot-password flows, API error alerts, and WebSocket status display.
 
 ## 4. Integration testing
 

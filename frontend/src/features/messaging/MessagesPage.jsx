@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/StateViews";
 import { UserAvatar } from "../../components/UserAvatar";
 import { useAuth } from "../../hooks/useAuth";
-import { getAccessToken } from "../../services/apiClient";
+import { getWebSocketTicket } from "../../services/authService";
 import { getConversations, getMessages, sendMessage } from "../../services/socialService";
 
 export function MessagesPage() {
@@ -13,6 +13,7 @@ export function MessagesPage() {
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [wsStatus, setWsStatus] = useState("Connecting");
   const wsRef = useRef(null);
 
   useEffect(() => {
@@ -47,31 +48,70 @@ export function MessagesPage() {
         if (active) setError(err);
       });
 
-    const token = getAccessToken();
-    if (token && typeof WebSocket !== "undefined") {
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${proto}//${window.location.host}/ws/conversations/${selectedId}/?token=${encodeURIComponent(token)}`;
-      const ws = new WebSocket(wsUrl);
-      ws.onmessage = (evt) => {
-        try {
-          const payload = JSON.parse(evt.data);
-          if (payload.type === "message.created" && payload.message) {
-            setMessages((prev) =>
-              prev.some((m) => m.id === payload.message.id) ? prev : [...prev, payload.message]
-            );
-          }
-        } catch {
-          // Ignore malformed frame
-        }
+    if (typeof WebSocket !== "undefined") {
+      let ws = null;
+      let reconnectTimer = null;
+      let attempt = 0;
+
+      const connectSocket = () => {
+        if (!active) return;
+        setWsStatus(attempt > 0 ? "Reconnecting" : "Connecting");
+        getWebSocketTicket()
+          .then((ticket) => {
+            if (!active || !ticket) {
+              setWsStatus("REST fallback");
+              return;
+            }
+            const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+            const wsUrl = `${proto}//${window.location.host}/ws/conversations/${selectedId}/`;
+            ws = new WebSocket(wsUrl, ["pulsecircle.v1", `ticket.${ticket}`]);
+            ws.onopen = () => {
+              if (!active) return;
+              attempt = 0;
+              setWsStatus("Live");
+            };
+            ws.onmessage = (evt) => {
+              try {
+                const payload = JSON.parse(evt.data);
+                if (payload.type === "message.created" && payload.message) {
+                  setMessages((prev) =>
+                    prev.some((m) => m.id === payload.message.id) ? prev : [...prev, payload.message]
+                  );
+                } else if (payload.type === "error" && payload.detail) {
+                  setError(payload.detail);
+                }
+              } catch {
+                // Ignore malformed frame
+              }
+            };
+            ws.onclose = (evt) => {
+              if (!active) return;
+              if (evt.code === 4401 || evt.code === 4403 || attempt >= 5) {
+                setWsStatus("Offline");
+                return;
+              }
+              attempt += 1;
+              setWsStatus("Reconnecting");
+              const delayMs = Math.min(1000 * 2 ** (attempt - 1), 15000);
+              reconnectTimer = window.setTimeout(connectSocket, delayMs);
+            };
+            wsRef.current = ws;
+          })
+          .catch(() => {
+            if (active) setWsStatus("REST fallback");
+          });
       };
-      wsRef.current = ws;
+
+      connectSocket();
       return () => {
         active = false;
-        ws.close();
+        if (reconnectTimer) window.clearTimeout(reconnectTimer);
+        if (ws) ws.close();
         wsRef.current = null;
       };
     }
 
+    setWsStatus("REST fallback");
     return () => {
       active = false;
     };
@@ -131,6 +171,10 @@ export function MessagesPage() {
           </aside>
 
           <section className="card" style={{ display: "grid", gap: "0.75rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: "0.85rem", color: "var(--muted)" }}>Conversation #{selectedId}</span>
+              <span className="badge" aria-label="WebSocket status">{wsStatus}</span>
+            </div>
             <div style={{ minHeight: "240px", maxHeight: "420px", overflowY: "auto", display: "grid", gap: "0.5rem", alignContent: "start" }}>
               {messages.map((m) => (
                 <div
