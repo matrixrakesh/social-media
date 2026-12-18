@@ -1,5 +1,7 @@
 from datetime import timedelta
+import logging
 from pathlib import Path
+import re
 
 from django.core.exceptions import ImproperlyConfigured
 import environ
@@ -184,6 +186,10 @@ SIMPLE_JWT = {
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
+PASSWORD_RESET_TIMEOUT = 3600
+SESSION_COOKIE_HTTPONLY = True
+DATA_UPLOAD_MAX_MEMORY_SIZE = 26 * 1024 * 1024
+
 JWT_REFRESH_COOKIE_NAME = "refresh_token"
 JWT_REFRESH_COOKIE_PATH = "/api/v1/auth/"
 JWT_REFRESH_COOKIE_SECURE = env("JWT_REFRESH_COOKIE_SECURE")
@@ -230,14 +236,36 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
+class RedactSecretsFilter(logging.Filter):
+    """Mask Bearer JWTs and WebSocket tickets if ever emitted into application logs."""
+
+    _BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9\-_\.]+", re.IGNORECASE)
+    _TICKET_RE = re.compile(r"(ticket\.)[A-Za-z0-9\-_]+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            msg = self._BEARER_RE.sub(r"\1[REDACTED]", record.msg)
+            record.msg = self._TICKET_RE.sub(r"\1[REDACTED]", msg)
+        return True
+
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    "filters": {
+        "redact_secrets": {
+            "()": "config.settings.base.RedactSecretsFilter",
+        },
+    },
     "formatters": {
         "standard": {"format": "[%(asctime)s] %(levelname)s %(name)s: %(message)s"},
     },
     "handlers": {
-        "console": {"class": "logging.StreamHandler", "formatter": "standard"},
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+            "filters": ["redact_secrets"],
+        },
     },
     "loggers": {
         "django.request": {"handlers": ["console"], "level": "WARNING", "propagate": False},
@@ -248,17 +276,24 @@ LOGGING = {
 }
 
 
-def validate_production_settings(secret_key: str, db_config: dict) -> None:
-    """Fail fast if production deploys with missing or placeholder credentials."""
+def validate_production_settings(secret_key: str, db_config: dict, allowed_hosts: list[str] | None = None) -> None:
+    """Fail fast if production deploys with missing, short, or placeholder credentials."""
     normalized = (secret_key or "").strip()
-    disallowed = {
+    disallowed_keys = {
         "",
         DEV_INSECURE_SECRET_KEY,
         "local-dev-secret-key-social-media-platform-2026",
+        "replace-with-local-dev-secret-key",
+        "build-only-placeholder",
         "change-me",
     }
-    if normalized in disallowed or "change-me" in normalized.lower():
-        raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set cleanly in production.")
+    if normalized in disallowed_keys or "change-me" in normalized.lower() or len(normalized) < 32:
+        raise ImproperlyConfigured("DJANGO_SECRET_KEY must be a unique >=32-char secret in production.")
     for field in ("NAME", "USER", "PASSWORD", "HOST"):
         if not str(db_config.get(field, "")).strip():
             raise ImproperlyConfigured(f"Database field '{field}' must be set cleanly in production.")
+    disallowed_passwords = {"social_dev_password", "change-me", "postgres", "password", "admin"}
+    if str(db_config.get("PASSWORD", "")).strip() in disallowed_passwords:
+        raise ImproperlyConfigured("DB_PASSWORD must not use default or placeholder credentials in production.")
+    if allowed_hosts and "*" in allowed_hosts:
+        raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS must not contain wildcard '*' in production.")

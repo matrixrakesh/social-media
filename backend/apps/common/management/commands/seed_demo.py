@@ -1,8 +1,10 @@
 from io import BytesIO
+import os
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from PIL import Image, ImageDraw
 
@@ -33,13 +35,25 @@ def _make_sample_png(filename: str, bg_color: tuple[int, int, int], accent: tupl
 class Command(BaseCommand):
     help = "Populate rich synthetic demo data for the PulseCircle social media platform."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--force-prod",
+            action="store_true",
+            help="Allow running seed_demo even when DEBUG=False (not recommended on live data).",
+        )
+
     @transaction.atomic
     def handle(self, *args, **options):
+        if not settings.DEBUG and not options["force_prod"]:
+            raise CommandError("Refusing to run seed_demo while DEBUG=False. Pass --force-prod only intentionally.")
+
+        demo_password = os.environ.get("SEED_DEMO_PASSWORD", "DemoPass123!")
+        admin_password = os.environ.get("SEED_ADMIN_PASSWORD", "ModPass123!")
         seed_users = [
             {
                 "email": "alice@pulsecircle.local",
                 "username": "alice",
-                "password": "DemoPass123!",
+                "password": demo_password,
                 "display_name": "Alice Rivera",
                 "bio": "Product designer exploring photography, coffee shops, and open-source UI tools.",
                 "location": "Austin, TX",
@@ -51,7 +65,7 @@ class Command(BaseCommand):
             {
                 "email": "bob@pulsecircle.local",
                 "username": "bob",
-                "password": "DemoPass123!",
+                "password": demo_password,
                 "display_name": "Bob Chen",
                 "bio": "Backend engineer building resilient systems with Python, Django, and PostgreSQL.",
                 "location": "Seattle, WA",
@@ -63,7 +77,7 @@ class Command(BaseCommand):
             {
                 "email": "claire@pulsecircle.local",
                 "username": "claire",
-                "password": "ModPass123!",
+                "password": admin_password,
                 "display_name": "Claire Patel (Admin)",
                 "bio": "Community moderator and platform admin keeping PulseCircle welcoming.",
                 "location": "Chicago, IL",
@@ -75,7 +89,7 @@ class Command(BaseCommand):
             {
                 "email": "david@pulsecircle.local",
                 "username": "david",
-                "password": "DemoPass123!",
+                "password": demo_password,
                 "display_name": "David Morales",
                 "bio": "Weekend runner, cycling commuter, and amateur sourdough baker.",
                 "location": "Denver, CO",
@@ -87,7 +101,7 @@ class Command(BaseCommand):
             {
                 "email": "emma@pulsecircle.local",
                 "username": "emma",
-                "password": "DemoPass123!",
+                "password": demo_password,
                 "display_name": "Emma Lindqvist",
                 "bio": "Frontend developer crafting accessible React interfaces and CSS art.",
                 "location": "Boston, MA",
@@ -99,7 +113,7 @@ class Command(BaseCommand):
             {
                 "email": "frank@pulsecircle.local",
                 "username": "frank",
-                "password": "DemoPass123!",
+                "password": demo_password,
                 "display_name": "Frank Okafor",
                 "bio": "Data visualization enthusiast sharing charts, city walks, and book notes.",
                 "location": "New York, NY",

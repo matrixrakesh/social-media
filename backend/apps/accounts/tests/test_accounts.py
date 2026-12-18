@@ -87,11 +87,28 @@ def test_register_verify_login_refresh_logout_and_deactivate():
 
 def test_production_settings_validation():
     valid_db = {"NAME": "social_media_db", "USER": "social_user", "PASSWORD": "prod-strong-password", "HOST": "pg.internal"}
+    valid_key = "unique-prod-secret-key-xyz-999-strong-012345"
     with pytest.raises(ImproperlyConfigured):
         validate_production_settings(DEV_INSECURE_SECRET_KEY, valid_db)
     with pytest.raises(ImproperlyConfigured):
-        validate_production_settings("unique-prod-secret-key-xyz-999", {**valid_db, "PASSWORD": ""})
-    validate_production_settings("unique-prod-secret-key-xyz-999", valid_db)
+        validate_production_settings("short-key", valid_db)
+    with pytest.raises(ImproperlyConfigured):
+        validate_production_settings("replace-with-local-dev-secret-key", valid_db)
+    with pytest.raises(ImproperlyConfigured):
+        validate_production_settings(valid_key, {**valid_db, "PASSWORD": ""})
+    with pytest.raises(ImproperlyConfigured):
+        validate_production_settings(valid_key, {**valid_db, "PASSWORD": "social_dev_password"})
+    with pytest.raises(ImproperlyConfigured):
+        validate_production_settings(valid_key, valid_db, ["*"])
+    validate_production_settings(valid_key, valid_db, ["social.example.com"])
+
+    import logging
+    from config.settings.base import RedactSecretsFilter
+
+    record = logging.LogRecord("apps", logging.INFO, "", 1, "Auth Bearer supersecret.jwt and ticket.my_secret_ticket", (), None)
+    assert RedactSecretsFilter().filter(record) is True
+    assert "supersecret.jwt" not in record.msg
+    assert "my_secret_ticket" not in record.msg
 
 
 @pytest.mark.django_db
